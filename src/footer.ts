@@ -1,7 +1,6 @@
 import { homedir } from "node:os";
 import { sep } from "node:path";
 import type { ExtensionAPI, ExtensionContext, ReadonlyFooterDataProvider, Theme } from "@code-yeongyu/senpi";
-import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { type TUI, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type { FrameObserver } from "./mouse.ts";
 import { HIDDEN_STATUS_KEYS } from "./profile.ts";
@@ -34,21 +33,12 @@ export interface Footer {
  */
 export function createFooter(pi: ExtensionAPI, hint: () => string | undefined, frames?: FrameObserver): Footer {
 	let tui: TUI | undefined;
-	let cost: number | undefined; // cached branch cost; undefined means "recompute on next render"
 	const rerender = () => tui?.requestRender();
-	const dropCost = () => {
-		cost = undefined;
-		rerender();
-	};
-	pi.on("message_end", dropCost);
-	pi.on("session_tree", dropCost);
-	pi.on("session_compact", dropCost);
 	pi.on("model_select", rerender);
 	pi.on("thinking_level_select", rerender);
 
 	return {
 		install(ctx) {
-			cost = undefined;
 			ctx.ui.setFooter((tuiRef, theme, footerData) => {
 				tui = tuiRef;
 				const unsubscribe = footerData.onBranchChange(() => tuiRef.requestRender());
@@ -56,8 +46,7 @@ export function createFooter(pi: ExtensionAPI, hint: () => string | undefined, f
 					render(width: number): string[] {
 						try {
 							frames?.frame(tuiRef);
-							cost ??= branchCost(ctx);
-							return [layout(collectParts(ctx, pi, theme, footerData, cost, hint()), theme, width)];
+							return [layout(collectParts(ctx, pi, theme, footerData, hint()), theme, width)];
 						} catch (error) {
 							const message = error instanceof Error ? error.message : String(error);
 							return [truncateToWidth(theme.fg("error", `omo-ux footer: ${message}`), width)];
@@ -82,16 +71,17 @@ function collectParts(
 	pi: ExtensionAPI,
 	theme: Theme,
 	footerData: ReadonlyFooterDataProvider,
-	cost: number,
 	hint: string | undefined,
 ): Parts {
 	const branch = footerData.getGitBranch();
+	// The host's running session totals: synchronous and O(1), the same source the built-in footer reads.
+	const usage = ctx.sessionManager.getUsageTotals();
 	const model = ctx.model;
 	const level = pi.getThinkingLevel();
-	const usage = ctx.getContextUsage();
+	const contextUsage = ctx.getContextUsage();
 	let context: string | undefined;
-	if (usage && usage.percent !== null) {
-		const percent = Math.round(usage.percent);
+	if (contextUsage && contextUsage.percent !== null) {
+		const percent = Math.round(contextUsage.percent);
 		context = theme.fg(percent >= 85 ? "error" : percent >= 60 ? "warning" : "muted", `ctx ${percent}%`);
 	}
 	// Subscription providers report an API-equivalent cost, not a bill; mark it like the built-in footer.
@@ -101,7 +91,11 @@ function collectParts(
 		branch: branch ? theme.fg("dim", `(${branch})`) : undefined,
 		statuses: visibleStatuses(footerData.getExtensionStatuses()),
 		context,
-		cost: cost > 0 ? theme.fg("muted", `$${cost.toFixed(2)}`) + (subscription ? theme.fg("dim", " (sub)") : "") : undefined,
+		cost:
+			usage.cost > 0
+				? theme.fg("muted", `$${usage.cost.toFixed(2)}${usage.costUnknown ? "+?" : ""}`) +
+					(subscription ? theme.fg("dim", " (sub)") : "")
+				: undefined,
 		model: model
 			? model.id + (model.reasoning && level !== "off" ? ` ${theme.getThinkingBorderColor(level)(level)}` : "")
 			: theme.fg("warning", "no model"),
@@ -145,14 +139,4 @@ function displayPath(cwd: string): string {
 	if (fold(cwd) === fold(home)) return "~";
 	if (fold(cwd).startsWith(fold(home) + sep)) return `~${cwd.slice(home.length)}`;
 	return cwd;
-}
-
-function branchCost(ctx: ExtensionContext): number {
-	let total = 0;
-	for (const entry of ctx.sessionManager.getBranch()) {
-		if (entry.type === "message" && entry.message.role === "assistant") {
-			total += (entry.message as AssistantMessage).usage?.cost?.total ?? 0;
-		}
-	}
-	return total;
 }

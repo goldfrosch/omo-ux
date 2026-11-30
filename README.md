@@ -37,7 +37,7 @@ omo(senpi 엔진) 위에 얹는 opencode 스타일 UI 레이어입니다. omo �
 omo와 git이 있으면 어느 PC에서든 버전을 골라 설치할 수 있습니다. 버전 목록은 [Releases](https://github.com/goldfrosch/omo-ux/releases)에 있습니다.
 
 ```sh
-omo install git:github.com/goldfrosch/omo-ux@v0.3.0
+omo install git:github.com/goldfrosch/omo-ux@v0.3.1
 bun $HOME/.omo/agent/git/github.com/goldfrosch/omo-ux/scripts/setup.ts
 ```
 

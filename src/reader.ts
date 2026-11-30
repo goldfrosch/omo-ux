@@ -50,7 +50,7 @@ export function openReader(ctx: ExtensionContext, content: ReaderContent): Promi
 }
 
 export async function readLatest(ctx: ExtensionContext, questions: readonly QuestionItem[]): Promise<void> {
-	const blocks = latestReplyText(ctx.sessionManager.getBranch());
+	const blocks = latestReplyText(await ctx.sessionManager.getBranch());
 	if (blocks.length === 0 && questions.length === 0) {
 		ctx.ui.notify("omo-ux: nothing to read yet", "info");
 		return;

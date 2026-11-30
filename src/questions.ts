@@ -57,7 +57,7 @@ async function readFirstIfHidden(
 	questions: readonly QuestionItem[],
 	{ columns, rows }: Viewport,
 ): Promise<void> {
-	const blocks = currentTurnText(ctx.sessionManager.getBranch());
+	const blocks = currentTurnText(await ctx.sessionManager.getBranch());
 	if (blocks.length === 0) return;
 	const room = rows - RESERVED_ROWS - questionWindowRows(questions, columns);
 	if (measureBlocks(blocks, columns - TRANSCRIPT_PADDING) <= room) return;

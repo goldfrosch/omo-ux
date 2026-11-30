@@ -100,7 +100,7 @@ function askTool<T extends TSchema>(variant: AskVariant, parameters: T, pi: Exte
 	};
 }
 
-function collect(
+async function collect(
 	ctx: ExtensionToolContext,
 	request: QuestionRequest,
 	signal: AbortSignal | undefined,
@@ -108,8 +108,8 @@ function collect(
 ): Promise<QuestionResponse> {
 	if (ctx.mode === "tui") {
 		const bell = pi.getSettings().askUser?.bell ?? true;
-		return showDecision(ctx, { request, blocks: currentTurnText(ctx.sessionManager.getBranch()), bell }, signal);
+		return showDecision(ctx, { request, blocks: currentTurnText(await ctx.sessionManager.getBranch()), bell }, signal);
 	}
 	if (ctx.hasUI && ctx.ui.question) return ctx.ui.question(request, { signal, timeout: request.timeoutMs });
-	return Promise.resolve({ status: "unavailable", answers: {}, unanswered: request.questions.map((question) => question.id) });
+	return { status: "unavailable", answers: {}, unanswered: request.questions.map((question) => question.id) };
 }
