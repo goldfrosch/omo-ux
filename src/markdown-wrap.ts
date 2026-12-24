@@ -22,10 +22,11 @@ const MIN_ROOM = 8;
  * The renderer keeps every newline inside a paragraph as a line break, so the inserted breaks show exactly
  * where they are placed; list items and quotes get continuation lines that stay inside them. Lines without
  * Hangul, code, tables and headings pass through unchanged. Widths count markup characters too, so a line
- * can only come out shorter than the renderer would allow, never longer.
+ * can only come out shorter than the renderer would allow, never longer. `narrowed` says `width` is less than
+ * the renderer's own, so lines without Hangul have to be broken here too.
  */
-export function prewrapMarkdown(markdown: string, width: number): string {
-	if (!HANGUL.test(markdown)) return markdown;
+export function prewrapMarkdown(markdown: string, width: number, narrowed = false): string {
+	if (!narrowed && !HANGUL.test(markdown)) return markdown;
 	let fence = "";
 	return markdown
 		.split("\n")
@@ -39,7 +40,7 @@ export function prewrapMarkdown(markdown: string, width: number): string {
 				fence = marker;
 				return line;
 			}
-			return HANGUL.test(line) ? rewrapLine(line, width) : line;
+			return narrowed || HANGUL.test(line) ? rewrapLine(line, width) : line;
 		})
 		.join("\n");
 }

@@ -4,17 +4,22 @@ import type { ExtensionAPI } from "@code-yeongyu/senpi";
 import { getKeybindings, type TUI } from "@earendil-works/pi-tui";
 import { createAskTools } from "../src/ask-tool.ts";
 import { createCommandSource } from "../src/commands.ts";
+import { CHILD_EVENT_CHANNEL, DagState, RPC_EVENT_CHANNEL } from "../src/dag-state.ts";
+import { createDagView, installDagStatus } from "../src/dag-view.ts";
 import { paletteBlockers, showDoctor } from "../src/doctor.ts";
 import { installCtrlCExit } from "../src/exit.ts";
 import { FeatureLog } from "../src/features.ts";
+import { createFlowPanel } from "../src/flow-panel.ts";
 import { createFooter } from "../src/footer.ts";
+import { MainActivity } from "../src/main-activity.ts";
 import { prewrapMarkdown } from "../src/markdown-wrap.ts";
 import { createMouseKeeper, mouseCaptureWanted } from "../src/mouse.ts";
 import { openPalette } from "../src/palette.ts";
-import { PALETTE_KEY } from "../src/profile.ts";
+import { DAG_KEY, PALETTE_KEY } from "../src/profile.ts";
 import { registerQuestionFlow, type Viewport } from "../src/questions.ts";
 import { installReaderKey, readLatest } from "../src/reader.ts";
 import { registerReadingRules } from "../src/rules.ts";
+import { SessionLog } from "../src/session-log.ts";
 
 /**
  * omo-ux entry. Only public extension API is used: omo itself is never patched, so an omo update
@@ -32,27 +37,76 @@ export default function omoUx(pi: ExtensionAPI): void {
 	);
 	const askTools = createAskTools(pi);
 	const questions = registerQuestionFlow(pi, () => viewportOf(footer.tui()), askTools.owns);
+	const dag = new DagState();
+	const sessionLog = new SessionLog();
+	const mainActivity = new MainActivity();
+	const dagView = createDagView(dag, sessionLog, mainActivity);
+	const flowPanel = createFlowPanel(dag, sessionLog, mainActivity);
 	let stopCtrlC: (() => void) | undefined;
 	let stopReaderKey: (() => void) | undefined;
+	let stopDagStatus: (() => void) | undefined;
 
 	// Load-time features have no UI to warn in yet; FeatureLog keeps the failure and `/ux` shows it.
 	const keptForDoctor = () => undefined;
 	features.run(
 		"korean word wrap",
-		() => pi.registerMarkdownTransformer((markdown, { availableWidth }) => prewrapMarkdown(markdown, availableWidth)),
+		() =>
+			pi.registerMarkdownTransformer((markdown, { availableWidth }) => {
+				const covered = flowPanel.coveredColumns();
+				return prewrapMarkdown(markdown, availableWidth - covered, covered > 0);
+			}),
 		keptForDoctor,
 	);
 	features.run("reading rules", () => registerReadingRules(pi), keptForDoctor);
+	// Subscribed at load, before any session starts, so a session's first run and task snapshots are kept.
+	features.run(
+		"dag events",
+		() => {
+			pi.events.on(RPC_EVENT_CHANNEL, (event) => dag.receive(event));
+			pi.events.on(CHILD_EVENT_CHANNEL, (payload) => dag.receiveForwarded(payload));
+		},
+		keptForDoctor,
+	);
+	features.run(
+		"session activity",
+		() => {
+			pi.on("agent_start", () => {
+				mainActivity.setBusy(true);
+				sessionLog.markStale();
+			});
+			pi.on("agent_end", () => mainActivity.setBusy(false));
+			pi.on("tool_execution_start", (event) => {
+				mainActivity.toolStarted(event);
+				sessionLog.markStale();
+			});
+			pi.on("tool_execution_end", (event) => {
+				mainActivity.toolEnded(event);
+				// The todo tool writes its list as a session entry while it runs.
+				if (event.toolName === "todo") sessionLog.markStale();
+			});
+			pi.on("turn_end", () => sessionLog.markStale());
+			pi.on("session_tree", () => sessionLog.reset());
+		},
+		keptForDoctor,
+	);
 
 	pi.registerShortcut(PALETTE_KEY, {
 		description: "Command palette: commands and shortcuts (omo-ux)",
 		handler: (ctx) => openPalette(ctx, commands),
 	});
 
+	pi.registerShortcut(DAG_KEY, {
+		description: "Flow panel beside the chat: what the main session, its subagents and workflows do (omo-ux)",
+		handler: async (ctx) => {
+			if (flowPanel.fits(viewportOf(footer.tui()).columns)) flowPanel.toggle(ctx);
+			else await dagView.open(ctx);
+		},
+	});
+
 	pi.registerCommand("ux", {
-		description: "omo-ux: `/ux` checks the setup, `/ux palette` opens the palette, `/ux read` re-reads the last reply",
+		description: "omo-ux: `/ux` checks the setup, `/ux palette` opens the palette, `/ux read` re-reads the last reply, `/ux dag` shows the agent flow full screen",
 		getArgumentCompletions: (prefix) =>
-			["palette", "read", "doctor"].filter((name) => name.startsWith(prefix)).map((name) => ({ value: name, label: name })),
+			["palette", "read", "dag", "doctor"].filter((name) => name.startsWith(prefix)).map((name) => ({ value: name, label: name })),
 		handler: async (args, ctx) => {
 			if (ctx.mode !== "tui") {
 				ctx.ui.notify("omo-ux: /ux needs the interactive TUI", "warning");
@@ -64,6 +118,10 @@ export default function omoUx(pi: ExtensionAPI): void {
 			}
 			if (args.trim() === "read") {
 				await readLatest(ctx, questions.pending());
+				return;
+			}
+			if (args.trim() === "dag") {
+				await dagView.open(ctx);
 				return;
 			}
 			const list = await commands.list();
@@ -84,6 +142,10 @@ export default function omoUx(pi: ExtensionAPI): void {
 			},
 			report("decision screen"),
 		);
+		dag.setSession(ctx.sessionManager.getSessionId());
+		sessionLog.reset();
+		mainActivity.setBusy(false);
+		dagView.reset();
 		if (!tui) return;
 		// The host drops footer, autocomplete wrappers and input listeners on every rebind, so all are re-applied here.
 		features.run("footer", () => footer.install(ctx), report("footer"));
@@ -104,14 +166,26 @@ export default function omoUx(pi: ExtensionAPI): void {
 			},
 			report("reader key"),
 		);
+		features.run(
+			"dag status",
+			() => {
+				stopDagStatus?.();
+				stopDagStatus = installDagStatus(ctx, dag);
+			},
+			report("dag status"),
+		);
+		features.run("flow panel", () => flowPanel.restore(ctx), report("flow panel"));
 		features.run("fullscreen mouse", () => mouse.setWanted(mouseCaptureWanted(ctx.agentDir)), report("fullscreen mouse"));
 	});
 
 	pi.on("session_shutdown", () => {
+		flowPanel.suspend();
 		stopCtrlC?.();
 		stopCtrlC = undefined;
 		stopReaderKey?.();
 		stopReaderKey = undefined;
+		stopDagStatus?.();
+		stopDagStatus = undefined;
 	});
 }
 
