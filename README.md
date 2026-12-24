@@ -28,6 +28,7 @@ omo(senpi 엔진) 위에 얹는 opencode 스타일 UI 레이어입니다. omo �
   - 계획 화면은 todo 계획을 요청마다 최신 순으로 놓고, 항목마다 그동안 메인 세션이 직접 부른 도구 수(`main`)와 띄운 서브 에이전트·workflow를 붙입니다. 서브 에이전트나 workflow에서 Enter를 누르면 흐름 화면의 그 자리로 갑니다.
 - 끝나지 않은 workflow나 작업이 있으면 footer에 `f4 dag ●2 ✓3/7 tasks ●1`처럼 요약이 붙고, 모두 끝나면 사라집니다.
 - 한글 줄바꿈: senpi는 한글을 한자처럼 음절마다 줄을 바꿀 수 있는 글자로 다뤄서 `비슷했습니/다`처럼 단어 중간에서 끊습니다. omo-ux가 대화 본문(공개 API `registerMarkdownTransformer`)과 질문 화면 문구를 띄어쓰기 단위로 미리 나눠 넘기므로 단어가 쪼개지지 않습니다.
+- GPT 구독 계정 사용량 가드: 계정마다 멈출 사용률을 정해 두면, 5시간이나 주간 사용률이 거기에 닿았을 때 리셋까지 그 계정을 쉬게 하고 다음 계정으로 넘깁니다. `/ux guard`에서 한도를 정해야 켜집니다([사용량 가드](#사용량-가드)).
 - 답변 작성 규칙: 확인을 요청할 때 결정할 내용과 추천을 먼저 한두 줄로 쓰고, 질문만 읽어도 답할 수 있게 쓰고, 선택지 설명은 한 줄로 쓰라는 규칙을 TUI 세션의 시스템 프롬프트 끝에 붙입니다.
 - Windows 전체화면 휠 스크롤 복구: ConPTY(WezTerm·Windows Terminal에 들어 있는 OpenConsole)가 senpi의 마우스 모드 요청을 터미널에 전달하지 못해 휠이 ↑/↓ 키(입력 기록 탐색)로 바뀌는 상태를, 화면이 그려질 때 마우스 모드를 다시 보내 되돌립니다.
 
@@ -49,7 +50,7 @@ omo(senpi 엔진) 위에 얹는 opencode 스타일 UI 레이어입니다. omo �
 omo와 git이 있으면 어느 PC에서든 버전을 골라 설치할 수 있습니다. 버전 목록은 [Releases](https://github.com/goldfrosch/omo-ux/releases)에 있습니다.
 
 ```sh
-omo install git:github.com/goldfrosch/omo-ux@v0.4.0
+omo install git:github.com/goldfrosch/omo-ux@v0.5.0
 bun $HOME/.omo/agent/git/github.com/goldfrosch/omo-ux/scripts/setup.ts
 ```
 
@@ -58,6 +59,31 @@ bun $HOME/.omo/agent/git/github.com/goldfrosch/omo-ux/scripts/setup.ts
 - npm 없이 bun만 있는 PC: `omo install`은 받은 폴더에서 기본으로 `npm install`을 실행하므로, 먼저 `~/.omo/agent/settings.json`에 `"npmCommand": ["bun"]`을 넣어 둡니다.
 - 다른 버전으로 바꾸기: `omo install git:github.com/goldfrosch/omo-ux@vX.Y.Z` 후 omo를 다시 시작합니다. 바뀐 설정이 있는 버전이면 setup 명령도 다시 실행합니다.
 - 제거: setup 명령 뒤에 `--uninstall`을 붙여 설정을 되돌린 다음 `omo remove git:github.com/goldfrosch/omo-ux`를 실행합니다.
+
+## 사용량 가드
+
+`/ux guard`에서 GPT 구독 계정을 고르고, 사용률 몇 %에서 멈출지 적습니다. 계정마다 다르게 정할 수 있고, `off`를 적으면 한도가 없어집니다. 정한 값은 그 세션에 바로 적용되고, 이미 켜 둔 다른 세션에서는 `/reload`해야 적용됩니다.
+
+값은 `~/.omo/agent/omo-ux.json`에 남습니다. 직접 고쳐도 됩니다.
+
+```json
+{
+  "usageGuard": {
+    "limits": {
+      "chatgpt-subscription/<계정 id>": 90,
+      "chatgpt-subscription/<다른 계정 id>": 70
+    },
+    "maxAgeMinutes": 10
+  }
+}
+```
+
+- `limits`: 5시간과 주간 중 하나라도 이 사용률에 닿으면 그 계정으로 보내지 않습니다. 리셋 시각이 지나면 저절로 풀립니다. 적지 않은 계정은 건드리지 않습니다.
+- `maxAgeMinutes`(기본 10): 이보다 오래된 사용량으로는 막지 않고 경고만 띄웁니다.
+- 새 세션은 omo가 계정들에 나눠 배정하고, 한도에 걸린 계정은 건너뜁니다. 한 세션은 막힐 때까지 같은 계정을 씁니다(프롬프트 캐시 유지). 쓸 수 있는 GPT 계정이 하나도 없으면 omo의 한도 초과 안내가 나옵니다.
+- 지금 상태는 `/ux`의 `guard` 줄에서 봅니다. omo는 사용량을 새로 읽으면 자기 차단 표시를 지우기도 해서 `/gpt-account`에는 차단이 안 보일 수 있습니다. 그래도 다음 대화 요청에서 가드가 다시 막습니다.
+
+동작 방식: 요청 직전 훅(`before_provider_request`)에서 한도 초과 문구로 요청을 거부하면, omo의 계정 풀이 그 계정을 리셋 시각까지 차단하고 같은 요청을 다음 계정으로 보냅니다. omo의 상태 파일은 쓰지 않습니다. Claude 구독은 omo가 계정을 고르기 전에 이 훅을 부르기 때문에, 거부하면 다음 계정으로 넘어가지 않고 요청이 실패합니다. 그래서 지원하지 않습니다. 다른 공급자는 `src/usage-guard/policy.ts`의 `GUARDED_WINDOWS`에 더하되, 거부했을 때 omo가 다음 계정으로 넘기는 공급자여야 합니다.
 
 ## WezTerm 권장 설정
 
@@ -140,6 +166,7 @@ git push --follow-tags   # 태그가 올라가면 GitHub Actions가 Release를 �
 - 빈 입력창에서 `?`를 누르면 나오는 도움말 그리드는 omo 내장이라 바꿀 수 없습니다.
 - 팔레트에서 단축키 항목을 고르면 실행 대신 눌러야 할 키를 알려 줍니다. 확장에서 내장 동작을 직접 호출할 수 없기 때문입니다.
 - 기본 footer에 있던 pooled 계정 표시와 fast 모드 표시는 공개 getter가 없어 빠졌습니다.
+- 사용량 가드는 omo가 2.5분마다 읽는 사용량을 따르므로, 그 사이에 쓴 양과 omo 밖(ChatGPT 앱, Codex 등)에서 쓴 양은 늦게 반영됩니다. 대화 요청만 막고, 제목 생성·압축·이미지 분석 같은 보조 요청은 어느 계정인지 알 수 없어 통과시킵니다. 도구를 모두 끈 세션의 요청도 같은 이유로 막지 않습니다. `-p` 모드는 다른 omo가 최근에 남긴 사용량이 있을 때만 막습니다.
 - 휠 스크롤 복구는 화면이 다시 그려질 때(최대 1초에 한 번) 적용됩니다. 아무것도 그려지지 않는 사이에 깨지면 첫 휠 한 번이 입력 기록으로 갈 수 있고, 그 뒤부터는 정상입니다. `terminal.mouse` 설정 변경은 다음 세션부터 반영됩니다.
 - 질문을 비동기로 두고 AI가 계속 일하게 하는 omo 기본 동작은 이 플러그인을 쓰는 동안 꺼집니다. 결정 화면을 쓰는 동안에는 내장 질문 확장의 `/answer` 명령도 없고, 질문이 떠 있는 중에 `/reload`하면 질문이 닫힙니다(내장 창은 reload 뒤에 이어서 엽니다).
 - 한글 줄바꿈은 omo-ux가 띄어쓰기 단위로 미리 끊어 넘기는 방식이라, senpi가 직접 배치하는 표·제목·코드 블록 안의 한글은 여전히 음절 단위로 끊길 수 있습니다.

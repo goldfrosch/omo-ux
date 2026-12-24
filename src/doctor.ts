@@ -5,6 +5,7 @@ import type { Component, Keybinding, KeybindingsManager } from "@earendil-works/
 import type { FeatureLog } from "./features.ts";
 import { DESIRED_SETTINGS, PALETTE_BLOCKERS, PALETTE_KEY, TESTED_SENPI_VERSIONS, THEME_NAME } from "./profile.ts";
 import { createFrame } from "./ui.ts";
+import type { GuardStatus } from "./usage-guard/guard.ts";
 
 type Level = "ok" | "warn" | "fail";
 
@@ -24,10 +25,11 @@ export async function showDoctor(
 	ctx: ExtensionContext,
 	features: FeatureLog,
 	commandsLive: boolean,
+	guarded: readonly GuardStatus[],
 	setupHint: string,
 ): Promise<void> {
 	await ctx.ui.custom<void>(
-		(_tui, theme, keybindings, done) => new DoctorView(runChecks(ctx, keybindings, features, commandsLive), setupHint, theme, done),
+		(_tui, theme, keybindings, done) => new DoctorView(runChecks(ctx, keybindings, features, commandsLive, guarded), setupHint, theme, done),
 		{ overlay: true, overlayOptions: { anchor: "center", width: "72%", minWidth: 56 } },
 	);
 }
@@ -37,6 +39,7 @@ function runChecks(
 	keybindings: KeybindingsManager,
 	features: FeatureLog,
 	commandsLive: boolean,
+	guarded: readonly GuardStatus[],
 ): Check[] {
 	const checks: Check[] = [];
 	checks.push(
@@ -76,7 +79,21 @@ function runChecks(
 			? { level: "ok", text: "command list: live from autocomplete" }
 			: { level: "warn", text: "command list: built-in snapshot (autocomplete hook unavailable)" },
 	);
+	for (const status of guarded) checks.push(guardCheck(status));
 	return checks;
+}
+
+function guardCheck({ account, limit, verdict }: GuardStatus): Check {
+	switch (verdict.kind) {
+		case "ok":
+			return { level: "ok", text: `guard ${account}: in use, stops at ${limit}%` };
+		case "over": {
+			const { window, until } = verdict;
+			return { level: "warn", text: `guard ${account}: paused until ${new Date(until).toLocaleString()} (${window.label} ${window.usedPercent}% of ${limit}%)` };
+		}
+		case "unknown":
+			return { level: "warn", text: `guard ${account}: not held, ${verdict.reason}` };
+	}
 }
 
 export function readSettings(path: string): Record<string, unknown> | string {

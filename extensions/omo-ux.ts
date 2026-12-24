@@ -20,6 +20,7 @@ import { registerQuestionFlow, type Viewport } from "../src/questions.ts";
 import { installReaderKey, readLatest } from "../src/reader.ts";
 import { registerReadingRules } from "../src/rules.ts";
 import { SessionLog } from "../src/session-log.ts";
+import { registerUsageGuard, type UsageGuard } from "../src/usage-guard/guard.ts";
 
 /**
  * omo-ux entry. Only public extension API is used: omo itself is never patched, so an omo update
@@ -45,6 +46,7 @@ export default function omoUx(pi: ExtensionAPI): void {
 	let stopCtrlC: (() => void) | undefined;
 	let stopReaderKey: (() => void) | undefined;
 	let stopDagStatus: (() => void) | undefined;
+	let usageGuard: UsageGuard | undefined;
 
 	// Load-time features have no UI to warn in yet; FeatureLog keeps the failure and `/ux` shows it.
 	const keptForDoctor = () => undefined;
@@ -58,6 +60,13 @@ export default function omoUx(pi: ExtensionAPI): void {
 		keptForDoctor,
 	);
 	features.run("reading rules", () => registerReadingRules(pi), keptForDoctor);
+	features.run(
+		"usage guard",
+		() => {
+			usageGuard = registerUsageGuard(pi);
+		},
+		keptForDoctor,
+	);
 	// Subscribed at load, before any session starts, so a session's first run and task snapshots are kept.
 	features.run(
 		"dag events",
@@ -104,9 +113,9 @@ export default function omoUx(pi: ExtensionAPI): void {
 	});
 
 	pi.registerCommand("ux", {
-		description: "omo-ux: `/ux` checks the setup, `/ux palette` opens the palette, `/ux read` re-reads the last reply, `/ux dag` shows the agent flow full screen",
+		description: "omo-ux: `/ux` checks the setup, `/ux palette` opens the palette, `/ux read` re-reads the last reply, `/ux dag` shows the agent flow full screen, `/ux guard` sets where each GPT account stops",
 		getArgumentCompletions: (prefix) =>
-			["palette", "read", "dag", "doctor"].filter((name) => name.startsWith(prefix)).map((name) => ({ value: name, label: name })),
+			["palette", "read", "dag", "guard", "doctor"].filter((name) => name.startsWith(prefix)).map((name) => ({ value: name, label: name })),
 		handler: async (args, ctx) => {
 			if (ctx.mode !== "tui") {
 				ctx.ui.notify("omo-ux: /ux needs the interactive TUI", "warning");
@@ -124,8 +133,13 @@ export default function omoUx(pi: ExtensionAPI): void {
 				await dagView.open(ctx);
 				return;
 			}
+			if (args.trim() === "guard") {
+				if (usageGuard) await usageGuard.edit(ctx);
+				else ctx.ui.notify("omo-ux: usage guard is not running; /ux shows why", "warning");
+				return;
+			}
 			const list = await commands.list();
-			await showDoctor(ctx, features, list.live, setupHint());
+			await showDoctor(ctx, features, list.live, usageGuard?.status() ?? [], setupHint());
 		},
 	});
 
@@ -142,6 +156,14 @@ export default function omoUx(pi: ExtensionAPI): void {
 			},
 			report("decision screen"),
 		);
+		const guard = usageGuard;
+		// Accounts are guarded in every mode, so a broken config is reported outside the TUI too.
+		if (guard) {
+			features.run("usage guard", () => guard.load(ctx), (message) => {
+				if (ctx.hasUI) ctx.ui.notify(`omo-ux: usage guard disabled (${message})`, "warning");
+				else console.error(`omo-ux: usage guard disabled (${message})`);
+			});
+		}
 		dag.setSession(ctx.sessionManager.getSessionId());
 		sessionLog.reset();
 		mainActivity.setBusy(false);

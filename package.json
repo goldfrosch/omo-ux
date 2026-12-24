@@ -19,6 +19,7 @@
     "setup": "bun scripts/setup.ts",
     "check": "bun scripts/setup.ts --check",
     "uninstall": "bun scripts/setup.ts --uninstall",
+    "test": "bun test",
     "typecheck": "bunx --bun tsc -p ."
   }
 }

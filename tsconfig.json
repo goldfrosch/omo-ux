@@ -19,5 +19,5 @@
       "typebox": ["../../.bun/install/global/node_modules/@code-yeongyu/senpi/node_modules/typebox/build/index.d.mts"]
     }
   },
-  "include": ["extensions", "src", "scripts"]
+  "include": ["extensions", "src", "scripts", "test"]
 }
