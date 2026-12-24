@@ -35,9 +35,9 @@ export const jarvis: PanelSkin = {
 		error: "#ff6b6b",
 	},
 	borders: {
-		calm: ["╭", "╮", "╰", "╯", "─", "│", "┤", "┬"],
-		live: ["┏", "┓", "┗", "┛", "━", "┃", "┫", "┳"],
-		waiting: ["╭", "╮", "╰", "╯", "╌", "┆", "┤", "┬"],
+		calm: ["╭", "╮", "╰", "╯", "─", "│", "┤", "├"],
+		live: ["┏", "┓", "┗", "┛", "━", "┃", "┫", "┣"],
+		waiting: ["╭", "╮", "╰", "╯", "╌", "┆", "┤", "├"],
 	},
 	stemColumn: (compact) => (compact ? 1 : CORE_COLUMNS / 2),
 	core(scene, ink, width, compact) {

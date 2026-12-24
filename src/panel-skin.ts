@@ -2,7 +2,7 @@ import type { Theme } from "@code-yeongyu/senpi";
 
 export type Role = "glow" | "primary" | "line" | "text" | "muted" | "dim" | "accent" | "success" | "warning" | "error";
 
-/** Top left, top right, bottom left, bottom right, horizontal, vertical, joined on the left, joined below. */
+/** Top left, top right, bottom left, bottom right, horizontal, vertical, joined on the left, joined on the right. */
 export type Border = readonly [string, string, string, string, string, string, string, string];
 
 export interface Ink {

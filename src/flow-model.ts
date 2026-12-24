@@ -3,6 +3,7 @@ import type { Call, Request, SessionLog } from "./session-log.ts";
 
 /** Handing work out is drawn as a branch, so the call that did it is not main-session work of its own. */
 const HANDOFF_TOOLS = new Set(["task", "workflow"]);
+const NO_REQUEST: Request = { text: undefined, at: Number.NEGATIVE_INFINITY, calls: [] };
 
 export type Handoff = { readonly at: number; readonly task: TaskInfo } | { readonly at: number; readonly run: DagRun };
 
@@ -31,6 +32,33 @@ export const runsOf = (handoffs: readonly Handoff[]): DagRun[] =>
 
 export const ownCalls = (request: Request): Call[] => request.calls.filter((call) => !HANDOFF_TOOLS.has(call.tool));
 
+/** When its last known work ended; unknown for a task that finished without a measured run time. */
+function endedAt(handoff: Handoff): number {
+	if ("run" in handoff) return Math.max(...handoff.run.nodes.map((node) => node.completedAt ?? Number.NEGATIVE_INFINITY));
+	const { task } = handoff;
+	return task.runtimeMs === undefined ? Number.NEGATIVE_INFINITY : (task.startedAt ?? spawnedAt(task)) + task.runtimeMs;
+}
+
+export interface CurrentWork {
+	readonly request: Request;
+	readonly handoffs: readonly Handoff[];
+	/** Requests before this one. */
+	readonly earlier: number;
+}
+
+/**
+ * The newest request with everything handed out for it, and what earlier requests left running when it came in:
+ * that stays until the next request, so an item never leaves the moment it finishes.
+ */
+export function currentWork(log: SessionLog, state: DagState): CurrentWork {
+	const requests = requestsOf(log);
+	const request = requests.at(-1) ?? NO_REQUEST;
+	const handoffs = handoffsOf(state).filter(
+		(handoff) => handoff.at >= request.at || isHandoffActive(handoff) || endedAt(handoff) >= request.at,
+	);
+	return { request, handoffs, earlier: requests.length - 1 };
+}
+
 export function nestedTasks(state: DagState, task: TaskInfo): TaskInfo[] {
 	return state.children(task).sort((a, b) => spawnedAt(a) - spawnedAt(b));
 }
@@ -48,16 +76,19 @@ export function requestRowOf(log: SessionLog, state: DagState, row: string): str
 /** Subagents can be reported before the history is read; they then hang off one unnamed request. */
 export function requestsOf(log: SessionLog): readonly Request[] {
 	const requests = log.requests();
-	return requests.length > 0 ? requests : [{ text: undefined, at: Number.NEGATIVE_INFINITY, calls: [] }];
+	return requests.length > 0 ? requests : [NO_REQUEST];
 }
 
-export function handoffsByRequest(requests: readonly Request[], state: DagState): Map<number, Handoff[]> {
-	const handoffs: Handoff[] = [
+function handoffsOf(state: DagState): Handoff[] {
+	return [
 		...state.rootTasks().map((task) => ({ at: spawnedAt(task), task })),
 		...state.runs().map((run) => ({ at: run.createdAt, run })),
 	].sort((a, b) => a.at - b.at);
+}
+
+export function handoffsByRequest(requests: readonly Request[], state: DagState): Map<number, Handoff[]> {
 	const byRequest = new Map<number, Handoff[]>();
-	for (const handoff of handoffs) {
+	for (const handoff of handoffsOf(state)) {
 		const index = Math.max(0, requests.filter((request) => request.at <= handoff.at).length - 1);
 		byRequest.set(index, [...(byRequest.get(index) ?? []), handoff]);
 	}

@@ -64,7 +64,7 @@ export function callHint(args: unknown): string | undefined {
 	if (!isRecord(args)) return undefined;
 	for (const key of HINT_KEYS) {
 		const hint = cleanText(args[key]);
-		if (hint !== undefined) return hint;
+		if (hint !== undefined) return key.endsWith("path") ? hint.split(/[\\/]/).slice(-2).join("/") : hint;
 	}
 	return Array.isArray(args.tasks) ? `${args.tasks.length} tasks` : undefined;
 }
